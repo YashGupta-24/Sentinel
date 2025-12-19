@@ -1,0 +1,7 @@
+uagents
+google-generativeai
+google-api-python-client
+python-dotenv
+streamlit
+pandas
+plotly
