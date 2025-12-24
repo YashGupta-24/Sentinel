@@ -4,45 +4,68 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-def analyze_comments(comments_text, user_context="General audience looking for quality content."):
-    if not comments_text or "Error" in comments_text:
-        return "Analysis Aborted: No valid comments to process."
+def evaluate_batch(videos_data, user_context):
+    """
+    Input: A list of dictionaries [{'title': '...', 'url': '...', 'comments': '...'}, ...]
+    Output: A single final verdict.
+    """
+    if not videos_data:
+        return "❌ No video data to analyze."
 
-    print("🧠 Sending data to Neural Core (Gemini 2.0 Flash)...")
+    print(f"⚖️ Sentinel is analyzing {len(videos_data)} videos in parallel...")
 
-    try:
-        client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-        
-        model_id = "gemini-flash-latest" 
+    client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-        prompt = f"""
-        You are Sentinel, a personalized content curator.
-        
-        User's Goal/Context: "{user_context}"
-        
-        Task: Analyze the following YouTube comments to determine if this video is 'worth watching' for the user's specific goal. 
-        Use the comments to infer the video's content quality, difficulty level, and hidden prerequisites.
-
-        Source Material (Comments):
-        {comments_text[:15000]} 
-
-        Required Output Format:
-        1. 🎯 Verdict: [YES / NO / MAYBE] - Is it worth watching for this specific context?
-        NOTE: Only answer the below points if the user's goal/context is not of quality checking.
-        2. 🚦 Prerequisites/Difficulty: Do comments mention if it's too fast, too basic, or requires prior knowledge?
-        3. 💎 Hidden Gems: specific timestamps or topics comments praise that align with the user's goal.
-        4. ⚠️ Warnings: "Audio is bad", "Outdated code", "Skipped the basics", etc.
+    # 1. Construct a massive prompt with ALL data
+    # Gemini 1.5 Flash has 1M context, so this fits easily.
+    full_context_data = ""
+    for i, vid in enumerate(videos_data):
+        full_context_data += f"""
+        ==================================================
+        🔴 CANDIDATE {i+1}
+        TITLE: {vid['title']}
+        URL: {vid['url']}
+        RAW COMMENTS (Voice of the Community):
+        {vid['comments'][:10000]} 
+        ==================================================
         """
 
-        response = client.models.generate_content(
-            model=model_id, 
-            contents=prompt
-        )
-        
-        return response.text
+    prompt = f"""
+    You are Sentinel, a Curator AI.
+    
+    **USER GOAL:** "{user_context}"
+    
+    **YOUR MISSION:**
+    1. Read the comments for all {len(videos_data)} candidates below.
+    2. Compare them against each other in real-time.
+    3. Identify the SINGLE BEST video that helps the user achieve their goal.
+    4. Discard videos that are outdated, have bad audio, or don't match the difficulty level.
 
-    except Exception as e:
-        error_msg = str(e)
-        if "429" in error_msg:
-            return f"Error in AI analysis: {error_msg}"
-        return "⚠️ Quota Exceeded. Wait 60s or try switching model_id to 'gemini-2.0-flash-lite'"
+    **CANDIDATE DATA POOL:**
+    {full_context_data}
+
+    **REQUIRED OUTPUT FORMAT:**
+    🏆 **BEST CHOICE:** [Video Title]
+    🔗 **URL:** [The Video URL]
+    
+    💡 **WHY THIS VIDEO?**
+    [Compare it to the others. E.g. "While Candidate 1 was good, Candidate 2 is preferred because comments confirm it uses the latest 2024 syntax."]
+    
+    ⚠️ **WARNINGS:**
+    [Any red flags from the comments, e.g. "Prerequisite knowledge required."]
+    """
+
+    # Resilience Logic (Same as before)
+    model_cascade = ["gemini-2.0-flash-lite-preview-02-05", "gemini-flash-latest"]
+    
+    for model_id in model_cascade:
+        try:
+            response = client.models.generate_content(
+                model=model_id, 
+                contents=prompt
+            )
+            return response.text
+        except Exception as e:
+            continue
+
+    return "❌ Error: AI Analysis failed."
